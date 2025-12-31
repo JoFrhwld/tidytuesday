@@ -1,0 +1,30 @@
+project:
+  type: website
+
+freeze: auto
+
+website:
+  title: "My TidyTuesday Blog"
+  navbar:
+    right:
+      - about.qmd
+      - icon: github
+        href: https://github.com/
+      - icon: twitter
+        href: https://twitter.com
+format:
+  html:
+    theme:
+      light:
+        - flatly
+        - styles/custom.scss
+        - brand
+      dark:
+        - darkly
+        - styles/custom.scss
+        - brand
+    css: styles.css
+    lightbox: true
+
+editor: visual
+

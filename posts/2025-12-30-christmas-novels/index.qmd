@@ -1,0 +1,275 @@
+---
+title: "Christmas Novels"
+date: "2025-12-30"
+knitr:
+  opts_chunk: 
+    warning: false
+    message: false
+code-annotations: select
+fig-width: 7
+fig-asp: 0.618
+---
+
+```{r}
+#| message: false
+source(here::here("_defaults.R"))
+library(tidyverse)
+library(tidytext)
+library(ggdist)
+library(tinytable)
+library(htmltools)
+```
+
+```{r}
+#| message: false
+tuesdata <- tidytuesdayR::tt_load('2025-12-30')
+christmas_novel_authors <- tuesdata$christmas_novel_authors
+christmas_novel_text <- tuesdata$christmas_novel_text
+christmas_novels <- tuesdata$christmas_novels
+```
+
+## Nostalgia
+
+A lot of the Christmassy things are nostalgic.
+For example a favorite Christmas movie of mine is *A Christmas Story*, which was released in 1983, and itself is *set* in the 1940s.
+So I thought I'd look at mentions of years in the novels to see if there's any nostalgia bait in there.
+I've added code annotations to explain what all I've done.
+
+```{r}
+christmas_novel_text |>
+  mutate(                                    #<1>
+    .by = gutenberg_id,                      #<1>
+    line = row_number(),                     #<1>
+    prop_line = (line-1)/(n()-1)             #<1>
+  ) |>                                       #<1>
+  filter(                                    #<2>
+    str_detect(text, r"{\b\d\d\d\d\b}"),     #<2>
+    str_detect(                              #<2>
+      str_to_lower(text),                    #<2>
+      "publish|copyright",                   #<2>
+      negate = T                             #<2>
+    )                                        #<2>
+  ) |>                                       #<2>
+  filter(prop_line > 0.01) |>                #<3>
+  filter(                                    #<4>
+    !(gutenberg_id == 38983 & line >= 5638)  #<4>
+  ) |>                                       #<4>
+  unnest_tokens(                             #<5>
+    word, text                               #<5>
+  ) |>                                       #<5>
+  filter(                                    #<5>
+    str_detect(word, r"{\d\d\d\d}")          #<5>
+  ) |>                                       #<5>
+  mutate(year = as.numeric(word)) |>
+  filter(year < 2000) ->                     #<6>
+  year_mentions
+
+```
+
+1.  Before filtering down to just lines with a 4 digit number, I want to be able to identify where in the book proportionally the number is. Anything in the first 1% of the book I'll treat as publication information, not content.
+2.  Searching for 4 digit numbers, and also excluding any explicit publication or copyright uses.
+3.  Removing any remaining publisher information.
+4.  This specific book (`r christmas_novels |> filter(gutenberg_id == 38983) |> pull(title) |> em()`) had a lot of publication information about *other* books at the end. Doing a manual inspection, I found "The End" on line 5638.
+5.  I decided to tokenize then filter again, instead of just using something like `str_extract()` to more easily deal with multiple dates on one line.
+6.  The 4 digit numbers this large or larger were referring to quantities. not years.
+
+There was one mention of the year 1000, which *was* actually a year reference, but I'll filter it out of most plots.
+
+```{r}
+#| code-fold: true
+#| message: false
+christmas_novel_text |> 
+  mutate(
+    line = row_number(),
+    thousand_idx = which(
+      str_detect(text, "1000")
+    )
+  ) |> 
+  filter(
+    line >= thousand_idx - 3,
+    line <= thousand_idx + 4
+  ) |> 
+  left_join(
+    christmas_novels
+  ) |> 
+  left_join(christmas_novel_authors) |> 
+  select(
+    title, author, text
+  ) |> 
+  replace_na(
+    list(text = "")
+  ) |> 
+  summarise(
+    .by = c(title, author),
+    passage = str_c(text, collapse = "<br>")
+  ) |> 
+  tt() |> 
+  style_tt(
+    i = 1,
+    j = 3, 
+    fontsize = 0.8 
+  )
+```
+
+I want just a basic dot plot of the dates mentioned.
+
+```{r}
+year_mentions |> 
+  filter(
+    year > 1000
+  ) |> 
+  ggplot(
+    aes(year)
+  ) +
+  stat_dots() +
+  scale_y_continuous(
+    expand = expansion(0)
+  ) ->
+  year_dot
+```
+
+```{r}
+#| fig-width: 7
+#| fig-asp: 0.618
+#| out-width: 80%
+#| renderings: 
+#|   - light
+#|   - dark
+year_dot + theme_no_y()
+year_dot + theme_darkmode() + theme_no_y()
+```
+
+Unsurprisingly, the majority of mentioned dates range between 1800 and 1900.
+Obviously this is partly due to the age of public domain books.
+But it's interesting that a lot of the iconography around Christmas is based around the Victorian era.
+
+```{r}
+year_mentions |> 
+  mutate(
+    victorian = case_when(
+      between(year, 1837, 1901) ~ "Victorian",
+      .default = "other"
+    )
+  ) |> 
+  count(victorian) |> 
+  tt()
+```
+
+But were the years discussed potentially nostalgic for the *authors*?
+To check that, I'll compare the year mentioned to the author's birth year.
+
+```{r}
+year_mentions |> 
+  left_join(
+    christmas_novels |> 
+      select(gutenberg_id, gutenberg_author_id)
+  ) |> 
+  left_join(
+    christmas_novel_authors
+  ) |> 
+  mutate(
+    relative_year = year - birthdate,
+    past = relative_year < 0    
+  ) ->
+  year_relative
+
+year_relative |> 
+  filter(
+    year > 1000
+  ) |> 
+  ggplot(
+    aes(
+      relative_year, color = past, fill = past
+    )
+  ) +
+  stat_dots(
+    group = 1
+  ) +
+  scale_y_continuous(
+    expand = expansion(0)
+  ) +
+  labs(
+    x = "relative year"
+  )  ->
+  year_rel_plot
+    
+```
+
+```{r}
+#| code-fold: true
+#| renderings: 
+#|   - light
+#|   - dark
+#| out-width: 80%
+year_rel_plot + 
+  theme_no_y() +
+  theme_sub_legend(
+    position = c(0.9, 0.5)
+  )
+
+year_rel_plot + 
+  theme_darkmode() +
+  theme_no_y() +
+  theme_sub_legend(
+    position = c(0.9, 0.5)
+  )
+```
+
+Honestly kind of interesting how there's a long backward tail, and then dates all smushed up less than 100 years after the author's birth year.
+
+So, maybe it's not nostalgia for a time they never knew, but maybe they were getting nostalgic for their (or their readers') younger days.
+We can filter, the year mentions to just those that occurred within the authors' lifetimes, then calculate how old they would have been on that date.
+I'll round it out to decade of life for clarity.
+
+```{r}
+year_relative |> 
+  filter(
+    year >= birthdate,
+    year <= deathdate 
+  ) |> 
+  mutate(
+    decade = floor(relative_year/10)*10
+  ) ->
+  year_age
+
+year_age |> 
+  ggplot(
+    aes(
+      decade,
+      color = decade,
+      fill = decade
+    )
+  ) +
+  geom_dots(
+    layout = "bar"
+  ) +
+  scale_y_continuous(
+    expand = expansion(0)
+  ) +
+  scale_x_continuous(
+    breaks = (0:6)*10
+  ) +
+  guides(
+    color = "none",
+    fill = "none"
+  ) +
+  labs(
+    x = "mention age"
+  ) ->
+  age_plot
+```
+
+```{r}
+#| out-width: 80%
+#| renderings: 
+#|   - light
+#|   - dark
+age_plot +
+  theme_no_y()
+
+age_plot + 
+  theme_darkmode() + 
+  theme_no_y() 
+```
+
+So, not *particularly* nostalgia laden years, their 30s and 40s.
